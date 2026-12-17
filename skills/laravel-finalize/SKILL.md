@@ -56,18 +56,22 @@ Run:
 composer audit --locked --format=json; echo "exit=$?"
 ```
 
-`--locked` audits the lock file, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, per-type policies) so the result matches what the deploy will hit. A missing `composer.lock` or a command error (no network, repository unreachable) means the audit is incomplete: record that as a deploy blocker, since the branch can't be called ready until the audit passes.
+`--locked` audits the lock file, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, per-type policies) so the result matches what the deploy will hit. A missing `composer.lock` or a command error (no network, repository unreachable) means the audit is incomplete: record that as a deploy blocker, since the branch can't be called ready until the audit passes. If the JSON lists `unreachable-repositories`, the project tolerates skipped sources: record them as a coverage gap, not a blocker.
+
+CI audits what is committed. If `composer.json` or `composer.lock` has uncommitted changes, audit the committed versions instead: write `git show HEAD:<file>` for both into a scratch directory and add `-d <dir>` to the command.
 
 Group the findings by package, one row each: package, locked version, finding type (advisory, abandoned, malware, or another policy match), advisory count and highest severity, the fix, and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by severity. Classify each row by the project's audit policy for its finding type (`config.policy.<type>.audit` in `composer.json`, or the deprecated `config.audit.*` keys; each defaults to `fail`):
 
 - 🔴 deploy blocker: the policy is `fail`.
 - 🟡 the policy is `report`.
 
+A package with more than one finding type (an advisory and abandoned) keeps one row that lists each type with its status; the row is 🔴 if any of them blocks.
+
 If the audit exits non-zero and no row is 🔴, the exit itself is a deploy blocker: quote the output.
 
 Give each 🔴 row a fix:
 
-- **Advisory:** find the lowest published release outside every vulnerable range by checking `composer show --all <vendor/package>` against each advisory's `affectedVersions`. If `composer.json` constraints allow it, give `composer update <vendor/package> --with-dependencies`; if not, name the requirement to change (`composer require <vendor/package>:^<version>`, or the parent package when the vulnerable one is transitive). If no published release is outside the ranges, say so and list the advisory IDs; ignoring them is the user's call.
+- **Advisory:** find the lowest published release outside every vulnerable range by checking `composer show --all <vendor/package>` against each advisory's `affectedVersions`. If `composer.json` constraints allow it, give `composer update <vendor/package> --with-dependencies`; if not, name the requirement to change (`composer require <vendor/package>:^<version>`, or the parent package when the vulnerable one is transitive). The audit only returns advisories for the locked version, so confirm the fix by running that command with `--dry-run`: Composer refuses versions with known advisories, so a clean dry-run proves the candidate is safe. If no published release is outside the ranges, say so and list the advisory IDs; ignoring them is the user's call.
 - **Abandoned:** remove or replace the package, naming Composer's suggested replacement when it gives one. Updating doesn't clear abandoned status.
 - **Malware:** remove the package, or pin a version that isn't flagged.
 
