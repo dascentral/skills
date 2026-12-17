@@ -58,15 +58,15 @@ composer audit --locked --format=json
 
 `--locked` audits the lock file, which is what the deploy installs, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, abandoned-package policy) so the result matches what the deploy will hit. If the command errors out (no network, repository unreachable), record a gap.
 
-For each advisory, note the package, its locked version, the advisory ID/CVE and severity, and the fixed version range. Check `git diff $BASE -- composer.lock` to see whether the branch introduced the vulnerable version or it was already there. Classify:
+Group the findings by package, one row each: package, locked version, advisory count, highest severity, the lowest version that fixes them all, and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by highest severity. List individual advisory IDs only for packages with no patched release. Classify each row:
 
 - 🔴 any security advisory: it blocks the deploy.
 - 🔴 an abandoned package, when it makes the audit exit non-zero (the project's policy is `fail`, which is Composer's default).
 - 🟡 an abandoned package that is only reported.
 
-For each 🔴, give the fix: `composer update <vendor/package> --with-dependencies` to a patched version, or the parent package to bump when the vulnerable one is transitive. If no patched release exists, say so; ignoring the advisory in `composer.json` is the user's call.
+For each 🔴, give the fix: `composer update <vendor/package> --with-dependencies` to the fixing version, or the parent package to bump when the vulnerable one is transitive. Packages that share a fix go in one command. If no patched release exists, say so; ignoring the advisory in `composer.json` is the user's call.
 
-Done when the audit has run (or the gap is recorded) and every advisory and abandoned package is classified.
+Done when the audit has run (or the gap is recorded) and every affected package has a classified row.
 
 ## Step 5: Spawn both audits in parallel
 
@@ -109,7 +109,7 @@ Brief:
 Present the results under four headings, sub-agent reports verbatim or lightly cleaned:
 
 - `## Code review` — the recorded outcome, outstanding hard violations, and any gap.
-- `## Dependencies` — the Step 4 findings, each marked introduced-on-branch or pre-existing; if clean, say so in one line.
+- `## Dependencies` — the Step 4 package table and fix commands; if clean, say so in one line.
 - `## Laravel best practices`
 - `## Secrets`
 
