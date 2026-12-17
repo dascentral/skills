@@ -1,12 +1,12 @@
 ---
 name: laravel-finalize
-description: Pre-PR gate for a Laravel feature branch — confirms `/code-review`, checks Laravel best practices, and audits for leaked secrets.
+description: Pre-PR gate for a Laravel feature branch — confirms `/code-review`, audits Composer dependencies for security advisories, checks Laravel best practices, and audits for leaked secrets.
 disable-model-invocation: true
 ---
 
 # Laravel Finalize
 
-The last gate before `/pr`. Three checks, all against the branch's changes since it left the default branch: `/code-review` has run, the code follows `laravel-best-practices`, and nothing sensitive leaks into a **public** repo.
+The last gate before `/pr`. Four checks: `/code-review` has run, no locked Composer package carries a security advisory that would block the deploy, the branch's changes follow `laravel-best-practices`, and nothing sensitive leaks into a **public** repo.
 
 This skill reports; it does not change code.
 
@@ -46,7 +46,29 @@ Record the outcome: its hard violations (documented-standard breaches and spec g
 
 Done when the code-review outcome is known: run confirmed, outstanding hard violations listed (or none), and any gap recorded.
 
-## Step 4: Spawn both audits in parallel
+## Step 4: Audit Composer dependencies
+
+Deploys fail when a locked package has a security advisory, so this check covers the whole `composer.lock`, not just the branch's changes. An advisory that predates the branch blocks the deploy just the same.
+
+If there is no `composer.lock`, record that as a gap and skip to Step 5. Otherwise run:
+
+```bash
+composer audit --locked --format=json
+```
+
+`--locked` audits the lock file, which is what the deploy installs, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, abandoned-package policy) so the result matches what the deploy will hit. If the command errors out (no network, repository unreachable), record a gap.
+
+For each advisory, note the package, its locked version, the advisory ID/CVE and severity, and the fixed version range. Check `git diff $BASE -- composer.lock` to see whether the branch introduced the vulnerable version or it was already there. Classify:
+
+- 🔴 any security advisory: it blocks the deploy.
+- 🔴 an abandoned package, when it makes the audit exit non-zero (the project's policy is `fail`, which is Composer's default).
+- 🟡 an abandoned package that is only reported.
+
+For each 🔴, give the fix: `composer update <vendor/package> --with-dependencies` to a patched version, or the parent package to bump when the vulnerable one is transitive. If no patched release exists, say so; ignoring the advisory in `composer.json` is the user's call.
+
+Done when the audit has run (or the gap is recorded) and every advisory and abandoned package is classified.
+
+## Step 5: Spawn both audits in parallel
 
 Issue both sub-agent calls together, in the foreground. Give each the `BASE` SHA, the commit list, and both file lists from Step 2. Each sub-agent is **read-only**: it reports findings and edits nothing.
 
@@ -82,12 +104,13 @@ Brief:
 >
 > For each finding give: severity (🔴 leaked secret / 🟠 sensitive data / 🟡 hygiene), `path:line` and the commit SHA if it lives in history, what is exposed (redact the value itself), and the remediation. For anything 🔴 that is in a commit, state that the secret must be **rotated** and the history rewritten before pushing — deleting the line is not enough. Under 400 words; if clean, say so in one line.
 
-## Step 5: Report
+## Step 6: Report
 
-Present the results under three headings, sub-agent reports verbatim or lightly cleaned:
+Present the results under four headings, sub-agent reports verbatim or lightly cleaned:
 
 - `## Code review` — the recorded outcome, outstanding hard violations, and any gap.
+- `## Dependencies` — the Step 4 findings, each marked introduced-on-branch or pre-existing; if clean, say so in one line.
 - `## Laravel best practices`
 - `## Secrets`
 
-End with a one-line verdict: **Ready for `/pr`** when neither audit has a 🔴 finding and `/code-review` has no outstanding hard violations; otherwise **Not ready**, naming the blockers. Append any gap from Step 3. Then stop and wait for the user.
+End with a one-line verdict: **Ready for `/pr`** when neither the dependency audit nor either sub-agent audit has a 🔴 finding and `/code-review` has no outstanding hard violations; otherwise **Not ready**, naming the blockers. Append any gaps from Steps 3 and 4. Then stop and wait for the user.
