@@ -1,12 +1,12 @@
 ---
 name: laravel-finalize
-description: Pre-PR gate for a Laravel feature branch — confirms `/code-review`, audits Composer dependencies for security advisories, checks Laravel best practices, and audits for leaked secrets.
+description: Pre-PR gate for a Laravel feature branch — confirms `/code-review`, runs `composer audit`, checks Laravel best practices, and audits for leaked secrets.
 disable-model-invocation: true
 ---
 
 # Laravel Finalize
 
-The last gate before `/pr`. Four checks: `/code-review` has run, no locked Composer package carries a security advisory that would block the deploy, the branch's changes follow `laravel-best-practices`, and nothing sensitive leaks into a **public** repo.
+The last gate before `/pr`. Four checks: `/code-review` has run, `composer audit` passes as it must for the deploy, the branch's changes follow `laravel-best-practices`, and nothing sensitive leaks into a **public** repo.
 
 This skill reports; it does not change code.
 
@@ -46,36 +46,17 @@ Record the outcome: its hard violations (documented-standard breaches and spec g
 
 Done when the code-review outcome is known: run confirmed, outstanding hard violations listed (or none), and any gap recorded.
 
-## Step 4: Audit Composer dependencies
+## Step 4: Run `composer audit`
 
-Deploys fail when the project's `composer audit --locked` fails, so this check covers the whole `composer.lock`: a finding that predates the branch is still a **deploy blocker**.
-
-Run:
+CI runs `composer audit --locked` before every deploy, and a failure blocks the deploy whether or not this branch caused it. Run the same check:
 
 ```bash
-composer audit --locked --format=json; echo "exit=$?"
+composer audit --locked --format=summary; echo "exit=$?"
 ```
 
-`--locked` audits the lock file, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, per-type policies) so the result matches what the deploy will hit. A missing `composer.lock` or a command error (no network, repository unreachable) means the audit is incomplete: record that as a deploy blocker, since the branch can't be called ready until the audit passes. If the JSON lists `unreachable-repositories`, the project tolerates skipped sources: record them as a coverage gap, not a blocker.
+Exit `0` passes. Any other exit fails and is a 🔴 deploy blocker. That includes a missing `composer.lock` or an unreachable repository, since CI fails the same way.
 
-CI audits what is committed. If `composer.json` or `composer.lock` has uncommitted changes, audit the committed versions instead: write `git show HEAD:<file>` for both into a scratch directory and add `-d <dir>` to the command.
-
-Group the findings by package, one row each: package, locked version, finding type (advisory, abandoned, malware, or another policy match), advisory count and highest severity, the fix, and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by severity. Classify each row by the project's audit policy for its finding type (`config.policy.<type>.audit` in `composer.json`, or the deprecated `config.audit.*` keys; each defaults to `fail`):
-
-- 🔴 deploy blocker: the policy is `fail`.
-- 🟡 the policy is `report`.
-
-A package with more than one finding type (an advisory and abandoned) keeps one row that lists each type with its status; the row is 🔴 if any of them blocks.
-
-If the audit exits non-zero and no row is 🔴, the exit itself is a deploy blocker: quote the output.
-
-Give each 🔴 row a fix:
-
-- **Advisory:** find the lowest published release outside every vulnerable range by checking `composer show --all <vendor/package>` against each advisory's `affectedVersions`. If `composer.json` constraints allow it, give `composer update <vendor/package> --with-dependencies`; if not, name the requirement to change (`composer require <vendor/package>:^<version>`, or the parent package when the vulnerable one is transitive). The audit only returns advisories for the locked version, so confirm the fix by running that command with `--dry-run`: Composer refuses versions with known advisories, so a clean dry-run proves the candidate is safe. If no published release is outside the ranges, say so and list the advisory IDs; ignoring them is the user's call.
-- **Abandoned:** remove or replace the package, naming Composer's suggested replacement when it gives one. Updating doesn't clear abandoned status.
-- **Malware:** remove the package, or pin a version that isn't flagged.
-
-Done when the audit has completed (or the incomplete audit is recorded as a blocker), every flagged package has a classified row, every 🔴 row has a fix, and the exit status is accounted for.
+Done when the exit status and Composer's one-line summary are recorded.
 
 ## Step 5: Spawn both audits in parallel
 
@@ -118,7 +99,7 @@ Brief:
 Present the results under four headings, sub-agent reports verbatim or lightly cleaned:
 
 - `## Code review` — the recorded outcome, outstanding hard violations, and any gap.
-- `## Dependencies` — the audit's exit status, the Step 4 package table and fixes; if clean, say so in one line.
+- `## Dependencies` — pass, or fail with Composer's summary line and a pointer to `composer audit` for the full list.
 - `## Laravel best practices`
 - `## Secrets`
 
