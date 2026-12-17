@@ -48,25 +48,30 @@ Done when the code-review outcome is known: run confirmed, outstanding hard viol
 
 ## Step 4: Audit Composer dependencies
 
-Deploys fail when a locked package has a security advisory, so this check covers the whole `composer.lock`: an advisory that predates the branch is still a **deploy blocker**.
+Deploys fail when the project's `composer audit --locked` fails, so this check covers the whole `composer.lock`: a finding that predates the branch is still a **deploy blocker**.
 
-If there is no `composer.lock`, record that as a gap and skip to Step 5. Otherwise run:
+Run:
 
 ```bash
-composer audit --locked --format=json
+composer audit --locked --format=json; echo "exit=$?"
 ```
 
-`--locked` audits the lock file, which is what the deploy installs, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, abandoned-package policy) so the result matches what the deploy will hit. If the command errors out (no network, repository unreachable), record a gap.
+`--locked` audits the lock file, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, per-type policies) so the result matches what the deploy will hit. A missing `composer.lock` or a command error (no network, repository unreachable) means the audit is incomplete: record that as a deploy blocker, since the branch can't be called ready until the audit passes.
 
-Group the findings by package, one row each: package, locked version, advisory count, highest severity, the lowest version that fixes them all (derive it from each advisory's `affectedVersions`), and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by highest severity. List individual advisory IDs only for packages with no patched release. Classify each row:
+Group the findings by package, one row each: package, locked version, finding type (advisory, abandoned, malware, or another policy match), advisory count and highest severity, the fix, and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by severity. Classify each row by the project's audit policy for its finding type (`config.policy.<type>.audit` in `composer.json`, or the deprecated `config.audit.*` keys; each defaults to `fail`):
 
-- 🔴 deploy blocker: any security advisory.
-- 🔴 deploy blocker: an abandoned package, when it makes the audit exit non-zero (the project's policy is `fail`, which is Composer's default).
-- 🟡 an abandoned package that is only reported.
+- 🔴 deploy blocker: the policy is `fail`.
+- 🟡 the policy is `report`.
 
-For each 🔴, give the fix: `composer update <vendor/package> --with-dependencies` to the fixing version, or the parent package to bump when the vulnerable one is transitive. Packages that share a fix go in one command. If no patched release exists, say so; ignoring the advisory in `composer.json` is the user's call.
+If the audit exits non-zero and no row is 🔴, the exit itself is a deploy blocker: quote the output.
 
-Done when the audit has run (or the gap is recorded) and every affected package has a classified row.
+Give each 🔴 row a fix:
+
+- **Advisory:** find the lowest published release outside every vulnerable range by checking `composer show --all <vendor/package>` against each advisory's `affectedVersions`. If `composer.json` constraints allow it, give `composer update <vendor/package> --with-dependencies`; if not, name the requirement to change (`composer require <vendor/package>:^<version>`, or the parent package when the vulnerable one is transitive). If no published release is outside the ranges, say so and list the advisory IDs; ignoring them is the user's call.
+- **Abandoned:** remove or replace the package, naming Composer's suggested replacement when it gives one. Updating doesn't clear abandoned status.
+- **Malware:** remove the package, or pin a version that isn't flagged.
+
+Done when the audit has completed (or the incomplete audit is recorded as a blocker), every flagged package has a classified row, every 🔴 row has a fix, and the exit status is accounted for.
 
 ## Step 5: Spawn both audits in parallel
 
@@ -109,8 +114,8 @@ Brief:
 Present the results under four headings, sub-agent reports verbatim or lightly cleaned:
 
 - `## Code review` — the recorded outcome, outstanding hard violations, and any gap.
-- `## Dependencies` — the Step 4 package table and fix commands; if clean, say so in one line.
+- `## Dependencies` — the audit's exit status, the Step 4 package table and fixes; if clean, say so in one line.
 - `## Laravel best practices`
 - `## Secrets`
 
-End with a one-line verdict: **Ready for `/pr`** when neither the dependency audit nor either sub-agent audit has a 🔴 finding and `/code-review` has no outstanding hard violations; otherwise **Not ready**, naming the blockers. Append any gaps from Steps 3 and 4. Then stop and wait for the user.
+End with a one-line verdict: **Ready for `/pr`** when none of the three audits has a 🔴 finding and `/code-review` has no outstanding hard violations; otherwise **Not ready**, naming the blockers. Append any gap from Step 3. Then stop and wait for the user.
