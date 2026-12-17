@@ -1,12 +1,12 @@
 ---
 name: laravel-finalize
-description: Pre-PR gate for a Laravel feature branch — confirms `/code-review`, checks Laravel best practices, and audits for leaked secrets.
+description: Pre-PR gate for a Laravel feature branch — confirms `/code-review`, runs `composer audit`, checks Laravel best practices, and audits for leaked secrets.
 disable-model-invocation: true
 ---
 
 # Laravel Finalize
 
-The last gate before `/pr`. Three checks, all against the branch's changes since it left the default branch: `/code-review` has run, the code follows `laravel-best-practices`, and nothing sensitive leaks into a **public** repo.
+The last gate before `/pr`. Four checks: `/code-review` has run, `composer audit` passes as it must for the deploy, the branch's changes follow `laravel-best-practices`, and nothing sensitive leaks into a **public** repo.
 
 This skill reports; it does not change code.
 
@@ -46,7 +46,19 @@ Record the outcome: its hard violations (documented-standard breaches and spec g
 
 Done when the code-review outcome is known: run confirmed, outstanding hard violations listed (or none), and any gap recorded.
 
-## Step 4: Spawn both audits in parallel
+## Step 4: Run `composer audit`
+
+CI runs `composer audit --locked` before every deploy, and a failure blocks the deploy whether or not this branch caused it. Run the same check:
+
+```bash
+composer audit --locked --format=summary; echo "exit=$?"
+```
+
+Exit `0` passes. Any other exit fails and is a 🔴 deploy blocker. That includes a missing `composer.lock` or an unreachable repository, since CI fails the same way.
+
+Done when the exit status and Composer's one-line summary are recorded.
+
+## Step 5: Spawn both audits in parallel
 
 Issue both sub-agent calls together, in the foreground. Give each the `BASE` SHA, the commit list, and both file lists from Step 2. Each sub-agent is **read-only**: it reports findings and edits nothing.
 
@@ -82,12 +94,13 @@ Brief:
 >
 > For each finding give: severity (🔴 leaked secret / 🟠 sensitive data / 🟡 hygiene), `path:line` and the commit SHA if it lives in history, what is exposed (redact the value itself), and the remediation. For anything 🔴 that is in a commit, state that the secret must be **rotated** and the history rewritten before pushing — deleting the line is not enough. Under 400 words; if clean, say so in one line.
 
-## Step 5: Report
+## Step 6: Report
 
-Present the results under three headings, sub-agent reports verbatim or lightly cleaned:
+Present the results under four headings, sub-agent reports verbatim or lightly cleaned:
 
 - `## Code review` — the recorded outcome, outstanding hard violations, and any gap.
+- `## Dependencies` — pass, or fail with Composer's summary line and a pointer to `composer audit` for the full list.
 - `## Laravel best practices`
 - `## Secrets`
 
-End with a one-line verdict: **Ready for `/pr`** when neither audit has a 🔴 finding and `/code-review` has no outstanding hard violations; otherwise **Not ready**, naming the blockers. Append any gap from Step 3. Then stop and wait for the user.
+End with a one-line verdict: **Ready for `/pr`** when none of the three audits has a 🔴 finding and `/code-review` has no outstanding hard violations; otherwise **Not ready**, naming the blockers. Append any gap from Step 3. Then stop and wait for the user.
