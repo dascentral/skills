@@ -48,7 +48,7 @@ Done when the code-review outcome is known: run confirmed, outstanding hard viol
 
 ## Step 4: Audit Composer dependencies
 
-Deploys fail when a locked package has a security advisory, so this check covers the whole `composer.lock`, not just the branch's changes. An advisory that predates the branch blocks the deploy just the same.
+Deploys fail when a locked package has a security advisory, so this check covers the whole `composer.lock`: an advisory that predates the branch is still a **deploy blocker**.
 
 If there is no `composer.lock`, record that as a gap and skip to Step 5. Otherwise run:
 
@@ -58,10 +58,10 @@ composer audit --locked --format=json
 
 `--locked` audits the lock file, which is what the deploy installs, whatever is in `vendor/`. Leave the project's own audit config alone (ignored advisories, abandoned-package policy) so the result matches what the deploy will hit. If the command errors out (no network, repository unreachable), record a gap.
 
-Group the findings by package, one row each: package, locked version, advisory count, highest severity, the lowest version that fixes them all, and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by highest severity. List individual advisory IDs only for packages with no patched release. Classify each row:
+Group the findings by package, one row each: package, locked version, advisory count, highest severity, the lowest version that fixes them all (derive it from each advisory's `affectedVersions`), and whether the branch introduced that version or it was already there (`git diff $BASE -- composer.lock`). Sort by highest severity. List individual advisory IDs only for packages with no patched release. Classify each row:
 
-- 🔴 any security advisory: it blocks the deploy.
-- 🔴 an abandoned package, when it makes the audit exit non-zero (the project's policy is `fail`, which is Composer's default).
+- 🔴 deploy blocker: any security advisory.
+- 🔴 deploy blocker: an abandoned package, when it makes the audit exit non-zero (the project's policy is `fail`, which is Composer's default).
 - 🟡 an abandoned package that is only reported.
 
 For each 🔴, give the fix: `composer update <vendor/package> --with-dependencies` to the fixing version, or the parent package to bump when the vulnerable one is transitive. Packages that share a fix go in one command. If no patched release exists, say so; ignoring the advisory in `composer.json` is the user's call.
